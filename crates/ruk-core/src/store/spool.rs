@@ -42,21 +42,15 @@ const MIN_MEMORY_CHUNK: usize = 4096;
 const MAX_SCAN_ENTRIES: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// Identity of one scratch directory: device and inode on unix, so a store
-/// moved between registrations keeps its bucket; the canonical path where
-/// the pin gives no descriptor path.
 #[cfg(unix)]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 struct ScratchId {
     dev: u64,
     ino: u64,
 }
-/// Identity of one scratch directory where the pin gives no descriptor
-/// path: the canonical path, as before.
 #[cfg(not(unix))]
 type ScratchId = PathBuf;
 
-/// Reads the identity of a canonical scratch directory.
 #[cfg(unix)]
 fn scratch_id(canonical: &Path) -> io::Result<ScratchId> {
     use std::os::unix::fs::MetadataExt as _;
@@ -66,7 +60,6 @@ fn scratch_id(canonical: &Path) -> io::Result<ScratchId> {
         ino: meta.ino(),
     })
 }
-/// Reads the identity of a canonical scratch directory.
 #[cfg(not(unix))]
 fn scratch_id(canonical: &Path) -> io::Result<ScratchId> {
     Ok(canonical.to_path_buf())
