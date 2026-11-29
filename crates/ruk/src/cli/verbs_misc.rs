@@ -213,18 +213,10 @@ fn slash_separators(pattern: &str, separator: char) -> String {
             out.push(head);
             continue;
         }
-        match chars.clone().next() {
-            Some(next) if next == separator => {
-                out.push('/');
-                chars.next();
-            }
-            Some(next) if matches!(next, '[' | ']' | '!') => {
-                out.push(head);
-                out.push(next);
-                chars.next();
-            }
-            _ => out.push('/'),
+        if chars.clone().next() == Some(separator) {
+            chars.next();
         }
+        out.push('/');
     }
     out
 }
@@ -3792,14 +3784,33 @@ mod tests {
     }
 
     #[test]
-    fn backslash_escapes_survive_separator_normalization() {
+    fn backslash_separator_normalization_keeps_classes() {
         let windows = |pattern: &str| super::slash_separators(pattern, '\\');
         assert_eq!(windows(r"build\local.txt"), "build/local.txt");
         assert_eq!(windows(r"build\\local.txt"), "build/local.txt");
-        assert_eq!(windows(r"keep\[1].txt"), r"keep\[1].txt");
+        assert_eq!(windows(r"keep\[1].txt"), "keep/[1].txt");
         assert_eq!(windows(r"src\*.txt"), "src/*.txt");
         assert_eq!(windows("plain.txt"), "plain.txt");
-        assert!(super::glob_match(&windows(r"keep\[1].txt"), "keep[1].txt"));
+        assert_eq!(windows(r"cache\[ab].tmp"), "cache/[ab].tmp");
+        assert_eq!(windows(r"dir\[!ab].txt"), "dir/[!ab].txt");
+        assert_eq!(windows(r"keep\[1.txt"), "keep/[1.txt");
+        assert!(super::glob_match(&windows(r"keep\[1].txt"), "keep/1.txt"));
+        assert!(!super::glob_match(&windows(r"keep\[1].txt"), "keep[1].txt"));
+        assert!(super::glob_match(
+            &windows(r"cache\[ab].tmp"),
+            "cache/a.tmp"
+        ));
+        assert!(super::glob_match(
+            &windows(r"cache\[ab].tmp"),
+            "cache/b.tmp"
+        ));
+        assert!(!super::glob_match(
+            &windows(r"cache\[ab].tmp"),
+            "cache/c.tmp"
+        ));
+        assert!(super::glob_match(&windows(r"dir\[!ab].txt"), "dir/c.txt"));
+        assert!(!super::glob_match(&windows(r"dir\[!ab].txt"), "dir/a.txt"));
+        assert!(super::glob_match(&windows(r"keep\[1.txt"), "keep/[1.txt"));
         assert!(super::glob_match(
             &windows(r"build\\local.txt"),
             "build/local.txt"
