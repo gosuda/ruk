@@ -172,7 +172,18 @@ struct Usage {
     scratch: u64,
     /// Scratch bytes charged per scratch directory, baseline of
     /// pre-existing files included.
-    roots: HashMap<ScratchId, u64>,
+    roots: HashMap<ScratchId, Bucket>,
+}
+
+#[derive(Debug)]
+struct Bucket {
+    baseline: u64,
+    #[cfg(unix)]
+    #[expect(
+        dead_code,
+        reason = "the open handle pins the scratch directory identity"
+    )]
+    dir: File,
 }
 
 /// Shared preparation reservations. One instance serves every store of a
@@ -233,7 +244,7 @@ impl PreparationBudget {
     pub(crate) fn scratch_in_use(&self, store_root: &Path) -> Option<u64> {
         let canonical = fs::canonicalize(store_root.join(SCRATCH_DIR)).ok()?;
         let id = scratch_id(&canonical).ok()?;
-        self.usage().roots.get(&id).copied()
+        self.usage().roots.get(&id).map(|bucket| bucket.baseline)
     }
 
     /// Reserves `bytes` of prepared memory until the guard drops.
@@ -283,9 +294,15 @@ impl PreparationBudget {
                 "scratch reservation without a registered store scratch directory".into(),
             )
         })?;
-        let root_used = usage.roots.get(root).copied().ok_or_else(|| {
-            Refusal::Limit("scratch reservation for an unregistered store scratch directory".into())
-        })?;
+        let root_used = usage
+            .roots
+            .get(root)
+            .map(|bucket| bucket.baseline)
+            .ok_or_else(|| {
+                Refusal::Limit(
+                    "scratch reservation for an unregistered store scratch directory".into(),
+                )
+            })?;
         let root_after = root_used
             .checked_add(scratch)
             .filter(|total| *total <= self.limits.max_scratch_per_store)
@@ -298,7 +315,7 @@ impl PreparationBudget {
         usage.memory = memory_after;
         usage.scratch = global_after;
         if let Some(slot) = usage.roots.get_mut(root) {
-            *slot = root_after;
+            slot.baseline = root_after;
         }
         Ok(())
     }
@@ -311,7 +328,7 @@ impl PreparationBudget {
             && let Some(root) = root
             && let Some(slot) = usage.roots.get_mut(root)
         {
-            *slot = slot.saturating_sub(scratch);
+            slot.baseline = slot.baseline.saturating_sub(scratch);
         }
     }
 
@@ -340,10 +357,17 @@ impl PreparationBudget {
         // unregistered bucket, so the sum counts only foreign leftovers; a
         // racing registration wins and this result is discarded.
         let baseline = scan_occupancy(&path)?;
+        #[cfg(unix)]
+        let bucket = Bucket {
+            baseline,
+            dir: File::open(&path).map_err(StoreError::Io)?,
+        };
+        #[cfg(not(unix))]
+        let bucket = Bucket { baseline };
         let mut usage = self.usage();
         if !usage.roots.contains_key(&id) {
             usage.scratch = usage.scratch.saturating_add(baseline);
-            usage.roots.insert(id.clone(), baseline);
+            usage.roots.insert(id.clone(), bucket);
         }
         Ok((id, path))
     }
