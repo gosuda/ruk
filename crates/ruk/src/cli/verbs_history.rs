@@ -1411,6 +1411,9 @@ fn write_output_file(
     let Some(path) = opts.single("output")? else {
         return Ok(bytes);
     };
+    if ctx.store.is_none() {
+        return Ok(Vec::new());
+    }
     let full = ctx.env.cwd.join(&path);
     std::fs::write(&full, &bytes).map_err(|err| GitError::Io {
         detail: format!("writing --output {}: {err}", full.display()),
@@ -7380,6 +7383,7 @@ pub(crate) fn diff(ctx: &mut Ctx, args: &[String]) -> Result<Vec<u8>, GitError> 
         },
     );
     if opts.is_set("no-index") {
+        ctx.store()?;
         if opts.is_set("cached") || opts.is_set("staged") {
             return Err(GitError::Invalid {
                 detail: "--cached/--staged combine with revisions, not with --no-index".to_owned(),
@@ -7435,9 +7439,6 @@ pub(crate) fn diff(ctx: &mut Ctx, args: &[String]) -> Result<Vec<u8>, GitError> 
         },
     };
     path_texts.extend(dash_paths);
-    // Two-revision diffs compare stored trees only: convert pathspecs
-    // lexically so a worktree parent obstructed by a regular file cannot fail
-    // the conversion of a stored path.
     let tree_to_tree = rev_b.is_some();
     let paths: Vec<RepoPath> = path_texts
         .iter()
