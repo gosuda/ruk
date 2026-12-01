@@ -696,6 +696,79 @@ fn scratch_registration_is_idempotent_and_never_double_charges() {
     assert_eq!(budget.in_use(), (0, 5000));
 }
 
+#[cfg(unix)]
+#[test]
+fn scratch_registration_after_a_store_move_keeps_one_baseline() {
+    let root = TempRoot::new("register-move");
+    fs::create_dir_all(root.path().join("scratch")).unwrap();
+    fs::write(
+        root.path().join("scratch").join("old.tmp"),
+        vec![1_u8; 5000],
+    )
+    .unwrap();
+    let budget = default_budget();
+    let pin = pin_of(root.path());
+    budget.register_scratch(&pin, root.path()).unwrap();
+    assert_eq!(budget.in_use(), (0, 5000));
+    let stashed = root.path().with_extension("stashed");
+    fs::rename(root.path(), &stashed).expect("move live root");
+    budget.register_scratch(&pin, root.path()).unwrap();
+    assert_eq!(
+        budget.in_use(),
+        (0, 5000),
+        "a moved store keeps one baseline charge"
+    );
+    assert_eq!(budget.scratch_in_use(&stashed), Some(5000));
+    fs::remove_dir_all(&stashed).expect("remove stashed root");
+}
+
+#[cfg(unix)]
+#[test]
+fn scratch_registration_after_delete_and_recreate_rescans_leftovers() {
+    let first = TempRoot::new("register-reuse-first");
+    fs::create_dir_all(first.path().join("scratch")).unwrap();
+    let budget = default_budget();
+    let pin = pin_of(first.path());
+    budget.register_scratch(&pin, first.path()).unwrap();
+    assert_eq!(budget.in_use(), (0, 0));
+    drop(pin);
+    fs::remove_dir_all(first.path()).expect("remove first store");
+    let second = TempRoot::new("register-reuse-second");
+    fs::create_dir_all(second.path().join("scratch")).unwrap();
+    fs::write(
+        second.path().join("scratch").join("crash.tmp"),
+        vec![7_u8; 3000],
+    )
+    .unwrap();
+    let pin = pin_of(second.path());
+    budget.register_scratch(&pin, second.path()).unwrap();
+    assert_eq!(
+        budget.in_use(),
+        (0, 3000),
+        "a recreated scratch directory is scanned again"
+    );
+    assert_eq!(budget.scratch_in_use(second.path()), Some(3000));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scratch_registration_keeps_its_directory_pinned() {
+    let root = TempRoot::new("register-pin");
+    fs::create_dir_all(root.path().join("scratch")).unwrap();
+    let budget = default_budget();
+    let pin = pin_of(root.path());
+    budget.register_scratch(&pin, root.path()).unwrap();
+    let scratch = fs::canonicalize(root.path().join("scratch")).unwrap();
+    let marker = scratch.to_string_lossy().into_owned();
+    fs::remove_dir_all(root.path()).expect("remove store");
+    let pinned = fs::read_dir("/proc/self/fd")
+        .expect("read own descriptors")
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| fs::read_link(entry.path()).ok())
+        .any(|target| target.to_string_lossy().starts_with(marker.as_str()));
+    assert!(pinned, "the registered scratch directory stays pinned");
+}
+
 fn base_and_target() -> (Vec<u8>, Vec<u8>) {
     let base = noise(10, 200_000);
     let mut target = base.clone();
