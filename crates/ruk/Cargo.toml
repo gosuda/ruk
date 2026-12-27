@@ -26,5 +26,8 @@ tracing.workspace = true
 toml.workspace = true
 zip.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
 [lints]
 workspace = true
