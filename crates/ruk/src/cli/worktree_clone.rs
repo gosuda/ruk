@@ -166,15 +166,28 @@ mod tests {
         not(any(target_arch = "sparc", target_arch = "sparc64"))
     ))]
     fn probe_supported(dir: &Path) -> bool {
-        let src = dir.join("probe-src");
-        let dst = dir.join("probe-dst");
-        std::fs::write(&src, b"probe").expect("probe src");
-        std::fs::write(&dst, b"").expect("probe dst");
-        let src_file = std::fs::File::open(&src).expect("probe open src");
-        let dst_file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&dst)
-            .expect("probe open dst");
+        use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+        std::fs::write(dir.join("probe-src"), b"probe").expect("probe src");
+        let root = std::fs::File::open(dir).expect("probe root");
+        let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS;
+        let Ok(src_file) = openat2(
+            &root,
+            "probe-src",
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+            resolve,
+        ) else {
+            return false;
+        };
+        let Ok(dst_file) = openat2(
+            &root,
+            "probe-dst",
+            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::from_raw_mode(0o666),
+            resolve,
+        ) else {
+            return false;
+        };
         rustix::fs::ioctl_ficlone(&dst_file, &src_file).is_ok()
     }
 
