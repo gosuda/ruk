@@ -50,6 +50,7 @@ pub(crate) mod verbs_stage;
 pub(crate) mod verbs_submodule;
 pub(crate) mod verbs_transport;
 pub(crate) mod verbs_worktree;
+pub(crate) mod worktree_clone;
 
 #[cfg(test)]
 mod tests;

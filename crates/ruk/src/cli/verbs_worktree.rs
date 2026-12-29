@@ -229,9 +229,9 @@ fn add(ctx: &mut Ctx, opts: &Collected) -> Result<Vec<u8>, GitError> {
         detail: format!("creating {}: {err}", target.display()),
     })?;
     if overwrite == Overwrite::Allow {
-        materialize_tree_overwrite(store, kind, tree, &target)?;
+        materialize_tree_overwrite(store, kind, tree, &target, Some(&ctx.file_base))?;
     } else {
-        materialize_tree(store, kind, tree, &target)?;
+        materialize_tree(store, kind, tree, &target, Some(&ctx.file_base))?;
     }
     write_link_file(&target, &ctx.root.join(".ruk"))?;
     let value = sonic_rs::to_vec(&WorktreeRecord {
@@ -587,8 +587,14 @@ fn dir_non_empty(dir: &Path) -> Result<bool, GitError> {
 }
 
 /// Writes one commit's tree into `base`, refusing divergent files.
-fn materialize_tree(store: &Store, kind: HashKind, tree: Oid, base: &Path) -> Result<(), GitError> {
-    materialize_impl(store, kind, tree, base, Overwrite::Refuse)
+fn materialize_tree(
+    store: &Store,
+    kind: HashKind,
+    tree: Oid,
+    base: &Path,
+    source_root: Option<&Path>,
+) -> Result<(), GitError> {
+    materialize_impl(store, kind, tree, base, Overwrite::Refuse, source_root)
 }
 
 /// Writes one commit's tree into `base`, overwriting divergent files.
@@ -597,8 +603,9 @@ fn materialize_tree_overwrite(
     kind: HashKind,
     tree: Oid,
     base: &Path,
+    source_root: Option<&Path>,
 ) -> Result<(), GitError> {
-    materialize_impl(store, kind, tree, base, Overwrite::Allow)
+    materialize_impl(store, kind, tree, base, Overwrite::Allow, source_root)
 }
 
 /// Writes one commit's tree into `base` under one overwrite policy.
@@ -608,6 +615,7 @@ fn materialize_impl(
     tree: Oid,
     base: &Path,
     overwrite: Overwrite,
+    source_root: Option<&Path>,
 ) -> Result<(), GitError> {
     for (path, mode, oid) in flatten_tree(store, kind, tree)? {
         if mode == TreeMode::Gitlink {
@@ -618,7 +626,15 @@ fn materialize_impl(
         if mode == TreeMode::Symlink {
             write_worktree_link(&full, &body, &path, overwrite)?;
         } else {
-            write_worktree_file(&full, &body, mode == TreeMode::Executable, &path, overwrite)?;
+            write_worktree_file(
+                &full,
+                &body,
+                mode == TreeMode::Executable,
+                &path,
+                overwrite,
+                source_root,
+                base,
+            )?;
         }
     }
     Ok(())
@@ -631,6 +647,8 @@ fn write_worktree_file(
     executable: bool,
     path: &[u8],
     overwrite: Overwrite,
+    source_root: Option<&Path>,
+    base: &Path,
 ) -> Result<(), GitError> {
     if let Some(current) = read_existing(full)? {
         if current == body {
@@ -652,6 +670,12 @@ fn write_worktree_file(
         std::fs::create_dir_all(parent).map_err(|err| GitError::Io {
             detail: format!("creating {}: {err}", parent.display()),
         })?;
+    }
+    if let Some(source) = source_root
+        && super::worktree_clone::try_clone_cow(source, base, path, body)
+            == super::worktree_clone::CowOutcome::Cloned
+    {
+        return set_executable(full, executable);
     }
     std::fs::write(full, body).map_err(|err| GitError::Io {
         detail: format!("writing {}: {err}", full.display()),
